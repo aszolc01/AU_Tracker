@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Location Checkout App</title>
+    <style>
+        body { font-family: 'Roboto', Arial, sans-serif; background: #181a20; color: #f5f5f5; max-width: 500px; margin: 40px auto; padding: 24px; text-align: center; }
+        h1 { font-size: 2rem; margin-bottom: 24px; }
+        .location-list { margin-bottom: 24px; }
+        select, button { font-size: 1.1rem; padding: 8px 16px; border-radius: 8px; border: none; margin: 8px; }
+        #checkout-list { margin: 18px 0; }
+        #total { font-size: 1.2rem; font-weight: 700; margin-top: 18px; }
+    </style>
+</head>
+<body>
+    <h1>Location Checkout</h1>
+    <div class="location-list">
+        <label for="location">Choose a location:</label>
+        <select id="location"></select>
+        <button onclick="checkoutLocation()">Check Out</button>
+        <button onclick="resetCheckout()" style="background:#d33;color:#fff;font-weight:700;">Reset</button>
+    </div>
+    <div style="margin: 18px 0;">
+        <label for="height" style="font-size:1.1rem;">Your height (cm): </label>
+        <input type="number" id="height" min="100" max="250" value="170" style="width:60px; font-size:1.1rem; margin-left:8px;">
+    </div>
+    <div id="checkout-list"></div>
+    <div id="total">Total Path Length: 0 m</div>
+    <div id="steps" style="font-size:1.1rem; font-weight:600; margin-top:10px;">Total Steps: 0</div>
+    <div id="map-container" style="margin:24px 0; display:flex; gap:24px; justify-content:center; flex-wrap:wrap;">
+        <div>
+            <svg id="svg-map-stuen" width="320" height="180" style="background:#223; border-radius:12px; box-shadow:0 2px 12px #0005;">
+                <rect x="10" y="10" width="300" height="160" fill="#333" stroke="#fff" stroke-width="2" rx="12" />
+                <text x="160" y="28" text-anchor="middle" font-size="16" fill="#fff">Stuen</text>
+            </svg>
+        </div>
+        <div>
+            <svg id="svg-map-1sal" width="320" height="180" style="background:#223; border-radius:12px; box-shadow:0 2px 12px #0005;">
+                <rect x="10" y="10" width="300" height="160" fill="#444" stroke="#fff" stroke-width="2" rx="12" />
+                <text x="160" y="28" text-anchor="middle" font-size="16" fill="#fff">1. Sal</text>
+            </svg>
+        </div>
+    </div>
+    <div id="logs-archive" style="margin:32px 0 0 0; text-align:center;"></div>
+    <script>
+        const locations = {
+            "1001-1014": {x: 10, y: 80, floor: 0},
+            "Kantine": {x: 30, y: 90, floor: 0},
+            "Køkken": {x: 50, y: 90, floor: 0},
+            "2002 Auditorium": {x: 20, y: 60, floor: 0},
+            "2053": {x: 40, y: 60, floor: 0},
+            "2101-2112": {x: 10, y: 20, floor: 1},
+            "Auditorie": {x: 30, y: 10, floor: 1},
+            "3101-3105": {x: 50, y: 20, floor: 1},
+            "3107 Auditorium": {x: 70, y: 10, floor: 1},
+            "3120-3128": {x: 90, y: 20, floor: 1},
+            "3109-3123": {x: 110, y: 20, floor: 1},
+            "3032-3034": {x: 70, y: 80, floor: 0},
+            "3038": {x: 90, y: 80, floor: 0},
+            "3046-3046": {x: 110, y: 80, floor: 0},
+            "3070-3039": {x: 130, y: 80, floor: 0}
+        };
+        const svgWidth = 300; // SVG building width in pixels
+        const buildingWidthMeters = 80; // Real building width in meters
+        // Adjust scale so that Køkken to Kantine is about 15 meters
+        // In svgCoordsStuen, Køkken x=180, Kantine x=100, so deltaX=80px
+        // 80px = 15m => scale = 15/80 = 0.1875 meters per pixel
+        const scale = 0.6;
+        const stairsLength = 20; // meters between floors
+        let checkoutOrder = [];
+        let totalLength = 0;
+        let logsArchive = JSON.parse(localStorage.getItem('logsArchive') || '[]');
+
+        const svgCoords = {
+            "1001-1014": {x: 40, y: 250},
+            "Kantine": {x: 60, y: 270},
+            "Køkken": {x: 100, y: 270},
+            "2002 Auditorium": {x: 40, y: 230},
+            "2053": {x: 100, y: 230},
+            "3032-3034": {x: 140, y: 250},
+            "3038": {x: 180, y: 250},
+            "3046-3046": {x: 220, y: 250},
+            "3070-3039": {x: 260, y: 250},
+            "2101-2112": {x: 40, y: 50},
+            "Auditorie": {x: 80, y: 30},
+            "3101-3105": {x: 120, y: 50},
+            "3107 Auditorium": {x: 160, y: 30},
+            "3120-3128": {x: 200, y: 50},
+            "3109-3123": {x: 240, y: 50}
+        };
+
+        // Bird-view coordinates for SVG (grouped by floor)
+        const svgCoordsStuen = {
+            "1001-1014": {x: 40, y: 60},
+            "Kantine": {x: 100, y: 120},
+            "Køkken": {x: 180, y: 120},
+            "2002 Auditorium": {x: 80, y: 40},
+            "2053": {x: 160, y: 40},
+            "3032-3034": {x: 240, y: 60},
+            "3038": {x: 280, y: 100},
+            "3046-3046": {x: 220, y: 140},
+            "3070-3039": {x: 60, y: 140}
+        };
+        const svgCoords1Sal = {
+            "2101-2112": {x: 40, y: 60},
+            "Auditorie": {x: 100, y: 40},
+            "3101-3105": {x: 180, y: 60},
+            "3107 Auditorium": {x: 240, y: 40},
+            "3120-3128": {x: 280, y: 100},
+            "3109-3123": {x: 220, y: 140}
+        };
+
+        function getRoomsByFloor(floor) {
+            return Object.entries(svgCoords).filter(([name, coord]) => {
+                const loc = locations[name];
+                return loc && loc.floor === floor;
+            });
+        }
+
+        function drawMaps() {
+            // Draw Stuen map
+            const svgStuen = document.getElementById('svg-map-stuen');
+            svgStuen.innerHTML = '<rect x="10" y="10" width="300" height="160" fill="#333" stroke="#fff" stroke-width="2" rx="12" />';
+            svgStuen.innerHTML += '<text x="160" y="28" text-anchor="middle" font-size="16" fill="#fff">Stuen</text>';
+            for (const [name, coord] of Object.entries(svgCoordsStuen)) {
+                svgStuen.innerHTML += `<circle cx="${coord.x}" cy="${coord.y}" r="16" fill="#6f4e37" stroke="#fff" stroke-width="2" />`;
+                svgStuen.innerHTML += `<text x="${coord.x}" y="${coord.y+5}" text-anchor="middle" font-size="10" fill="#fff">${name}</text>`;
+            }
+            // Draw 1. Sal map
+            const svg1Sal = document.getElementById('svg-map-1sal');
+            svg1Sal.innerHTML = '<rect x="10" y="10" width="300" height="160" fill="#444" stroke="#fff" stroke-width="2" rx="12" />';
+            svg1Sal.innerHTML += '<text x="160" y="28" text-anchor="middle" font-size="16" fill="#fff">1. Sal</text>';
+            for (const [name, coord] of Object.entries(svgCoords1Sal)) {
+                svg1Sal.innerHTML += `<circle cx="${coord.x}" cy="${coord.y}" r="16" fill="#6f4e37" stroke="#fff" stroke-width="2" />`;
+                svg1Sal.innerHTML += `<text x="${coord.x}" y="${coord.y+5}" text-anchor="middle" font-size="10" fill="#fff">${name}</text>`;
+            }
+            // Draw path
+            if (checkoutOrder.length > 1) {
+                let prevFloor = null;
+                for (let i = 1; i < checkoutOrder.length; i++) {
+                    const prevLoc = checkoutOrder[i-1];
+                    const currLoc = checkoutOrder[i];
+                    const prev = locations[prevLoc];
+                    const curr = locations[currLoc];
+                    let svgPrev, svgCurr, coordsPrev, coordsCurr;
+                    if (prev.floor === 0) {
+                        svgPrev = svgStuen;
+                        coordsPrev = svgCoordsStuen[prevLoc];
+                    } else {
+                        svgPrev = svg1Sal;
+                        coordsPrev = svgCoords1Sal[prevLoc];
+                    }
+                    if (curr.floor === 0) {
+                        svgCurr = svgStuen;
+                        coordsCurr = svgCoordsStuen[currLoc];
+                    } else {
+                        svgCurr = svg1Sal;
+                        coordsCurr = svgCoords1Sal[currLoc];
+                    }
+                    if (prev.floor === curr.floor) {
+                        // Draw line on same map
+                        svgPrev.innerHTML += `<line x1="${coordsPrev.x}" y1="${coordsPrev.y}" x2="${coordsCurr.x}" y2="${coordsCurr.y}" stroke="#ff0" stroke-width="4" marker-end="url(#arrow)" />`;
+                    } else {
+                        // Draw stair icon between maps
+                        // On prev map, draw dashed line to edge
+                        svgPrev.innerHTML += `<line x1="${coordsPrev.x}" y1="${coordsPrev.y}" x2="${coordsPrev.x}" y2="${coordsPrev.y-30}" stroke="#0ff" stroke-width="3" stroke-dasharray="6,4" />`;
+                        svgPrev.innerHTML += `<text x="${coordsPrev.x}" y="${coordsPrev.y-35}" font-size="18" fill="#0ff" text-anchor="middle">🦶</text>`;
+                        // On curr map, draw dashed line from edge to curr
+                        svgCurr.innerHTML += `<line x1="${coordsCurr.x}" y1="${coordsCurr.y+30}" x2="${coordsCurr.x}" y2="${coordsCurr.y}" stroke="#0ff" stroke-width="3" stroke-dasharray="6,4" />`;
+                        svgCurr.innerHTML += `<text x="${coordsCurr.x}" y="${coordsCurr.y+35}" font-size="18" fill="#0ff" text-anchor="middle">🦶</text>`;
+                    }
+                }
+                // Arrow marker for both maps (minimalistic)
+                svgStuen.innerHTML += `<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L6,3 L0,6 Z" fill="#ff0" /></marker></defs>`;
+                svg1Sal.innerHTML += `<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="3" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L6,3 L0,6 Z" fill="#ff0" /></marker></defs>`;
+            }
+        }
+
+        function updateLocationOptions() {
+            const select = document.getElementById('location');
+            select.innerHTML = '';
+            select.innerHTML += '<optgroup label="Stuen">';
+            ["1001-1014","Kantine","Køkken","2002 Auditorium","2053","3032-3034","3038","3046-3046","3070-3039"].forEach(loc => {
+                select.innerHTML += `<option value="${loc}">${loc} (Stuen)</option>`;
+            });
+            select.innerHTML += '</optgroup>';
+            select.innerHTML += '<optgroup label="1. Sal">';
+            ["2101-2112","Auditorie","3101-3105","3107 Auditorium","3120-3128","3109-3123"].forEach(loc => {
+                select.innerHTML += `<option value="${loc}">${loc} (1. Sal)</option>`;
+            });
+            select.innerHTML += '</optgroup>';
+        }
+
+        function checkoutLocation() {
+            const select = document.getElementById('location');
+            const loc = select.value;
+            checkoutOrder.push(loc);
+            updateCheckoutList();
+            calculateTotalLength();
+            drawMaps();
+            // Save log entry
+            let log = {
+                time: new Date().toISOString(),
+                order: [...checkoutOrder]
+            };
+            if (checkoutOrder.length > 1) {
+                const height = parseFloat(document.getElementById('height').value) || 170;
+                const stepLength = height * 0.415 / 100;
+                log.totalLength = totalLength;
+                log.steps = Math.round(totalLength / stepLength);
+            }
+            logsArchive.push(log);
+            localStorage.setItem('logsArchive', JSON.stringify(logsArchive));
+            updateLogsArchive();
+        }
+
+        function updateCheckoutList() {
+            document.getElementById('checkout-list').innerHTML =
+                '<b>Checked out:</b> ' + checkoutOrder.join(' → ');
+        }
+
+        function calculateTotalLength() {
+            totalLength = 0;
+            let totalStairs = 0;
+            for (let i = 1; i < checkoutOrder.length; i++) {
+                const prev = locations[checkoutOrder[i-1]];
+                const curr = locations[checkoutOrder[i]];
+                let dist = Math.sqrt(Math.pow(curr.x - prev.x, 2) + Math.pow(curr.y - prev.y, 2)) * scale;
+                if (prev.floor !== curr.floor) {
+                    dist += stairsLength;
+                    totalStairs += stairsLength;
+                }
+                totalLength += dist;
+            }
+            document.getElementById('total').textContent = 'Total Path Length: ' + totalLength.toFixed(1) + ' m';
+            const height = parseFloat(document.getElementById('height').value) || 170;
+            const stepLength = height * 0.415 / 100;
+            const steps = totalLength / stepLength;
+            document.getElementById('steps').textContent = 'Total Steps: ' + Math.round(steps);
+        }
+
+        function updateLogsArchive() {
+            let html = '<h3>Logs Archive</h3>';
+            if (logsArchive.length === 0) {
+                html += '<div style="color:#aaa;">No logs yet.</div>';
+            } else {
+                html += '<ul style="text-align:left; font-size:0.95em;">';
+                logsArchive.slice(-10).reverse().forEach(log => {
+                    html += `<li><b>${new Date(log.time).toLocaleString()}</b>: ${log.order.join(' → ')}`;
+                    if (log.totalLength !== undefined && log.steps !== undefined) {
+                        html += `<br>Path: ${log.totalLength.toFixed(1)} m, Steps: ${log.steps}`;
+                    }
+                    html += '</li>';
+                });
+                html += '</ul>';
+            }
+            document.getElementById('logs-archive').innerHTML = html;
+        }
+
+        function resetCheckout() {
+            checkoutOrder = [];
+            updateCheckoutList();
+            calculateTotalLength();
+            drawMaps();
+            // Reset logs archive
+            logsArchive = [];
+            localStorage.setItem('logsArchive', JSON.stringify(logsArchive));
+            updateLogsArchive();
+        }
+
+        document.getElementById('height').addEventListener('input', function() {
+            calculateTotalLength();
+        });
+
+        window.onload = function() {
+            updateLocationOptions();
+            drawMaps();
+            updateLogsArchive();
+        };
+    </script>
+</body>
+</html>
